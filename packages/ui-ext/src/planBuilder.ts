@@ -37,10 +37,6 @@ export interface SyncPlan {
   checkBins: string[];
 }
 
-function identityOf(inspect: InspectInfo): string {
-  return `${inspect.platform}:${inspect.homeDir}`;
-}
-
 /** 按 hostname / homeDir 匹配 profile，缺省回退 default */
 export function pickProfile(
   profiles: SourceBundle["profiles"],
@@ -75,11 +71,14 @@ export function buildSyncPlan(input: {
   baselines: BaselineMap;
 }): SyncPlan {
   const { inspect, source, secrets, baselines } = input;
-  const identity = identityOf(inspect);
+  // 归一化 homeDir（去尾部斜杠、统一分隔符）：路径根与 ${REMOTE_HOME} 变量必须同源，
+  // 否则 Windows 风格输入会把反斜杠渲染进容器内配置。
+  const homeDir = normalizeHome(inspect.homeDir);
+  const identity = `${inspect.platform}:${homeDir}`;
   const profile = pickProfile(source.profiles, inspect);
 
   const vars: Record<string, string> = {
-    REMOTE_HOME: inspect.homeDir,
+    REMOTE_HOME: homeDir,
     ...(inspect.envProxy ? { CONTAINER_PROXY: inspect.envProxy } : {}),
     ...(profile?.env ?? {}),
   };
@@ -88,7 +87,7 @@ export function buildSyncPlan(input: {
   for (const target of effectiveTargets(profile)) {
     const files = compileTarget(
       target as never,
-      inspect.homeDir,
+      homeDir,
       source.template,
       source.skills,
       { vars, secrets },
