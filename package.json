@@ -1,0 +1,19 @@
+{
+  "name": "agenthub-sync",
+  "private": true,
+  "version": "0.1.0",
+  "description": "AgentHub Sync：跨工具、多容器 IDE 配置同步插件（MVP v0.1）",
+  "scripts": {
+    "build": "pnpm -r run build",
+    "test": "pnpm -r run test"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "packageManager": "pnpm@9.15.9",
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.9"
+  }
+}

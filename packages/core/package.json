@@ -1,0 +1,14 @@
+{
+  "name": "core",
+  "version": "0.1.0",
+  "description": "AgentHub Sync 核心编译器：模板变量替换、哈希 Diff、跨厂商方言编译（零 VS Code 依赖）",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0"
+  }
+}
