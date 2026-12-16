@@ -1,6 +1,8 @@
 import * as vscode from "vscode";
+import { buildGeminiPrompt } from "./geminiPrompt";
 import { SecretManager, promptAndStoreSecret } from "./secretManager";
-import { SyncController } from "./syncController";
+import { readSource } from "./sourceProvider";
+import { DiffContentProvider, SyncController } from "./syncController";
 
 export function activate(context: vscode.ExtensionContext): void {
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
@@ -14,13 +16,39 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(
     status,
+    vscode.workspace.registerTextDocumentContentProvider(
+      "agenthub-diff",
+      new DiffContentProvider(),
+    ),
     vscode.commands.registerCommand("agenthub.syncCurrentContainer", () =>
       controller.syncCurrentContainer(),
     ),
     vscode.commands.registerCommand("agenthub.setSecret", () =>
       promptAndStoreSecret(context.secrets),
     ),
+    vscode.commands.registerCommand("agenthub.checkDrift", () =>
+      controller.checkDrift(false),
+    ),
+    vscode.commands.registerCommand("agenthub.copyGeminiPrompt", async () => {
+      try {
+        const source = await readSource(
+          vscode.workspace.getConfiguration("agenthub").get<string>("sourceRoot") ||
+            "",
+        );
+        await vscode.env.clipboard.writeText(buildGeminiPrompt(source));
+        vscode.window.showInformationMessage(
+          "AgentHub：Gemini 网页端同步口令已复制到剪贴板，粘贴到网页端即可手动驱动同步",
+        );
+      } catch (err) {
+        vscode.window.showErrorMessage(`AgentHub：生成口令失败：${(err as Error).message}`);
+      }
+    }),
   );
+
+  // 连上容器后自动做一次静默漂移检测（状态栏提醒，不写入）
+  setTimeout(() => {
+    void controller.checkDrift(true);
+  }, 5000);
 }
 
 export function deactivate(): void {

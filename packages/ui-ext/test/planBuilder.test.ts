@@ -1,7 +1,7 @@
 import { readFile } from "fs/promises";
 import { join } from "path";
 import { describe, expect, it } from "vitest";
-import { buildSyncPlan } from "../src/planBuilder";
+import { buildSyncPlan, sourceFileForRemotePath } from "../src/planBuilder";
 import { readSource } from "../src/sourceProvider";
 import { sha256 } from "core";
 
@@ -100,5 +100,53 @@ describe("buildSyncPlan", () => {
       "utf8",
     );
     expect(skillFile.content).toBe(local);
+  });
+
+  it("冲突项携带真源编译产物内容（Diff 视图用）", async () => {
+    const first = await plan();
+    const remote = { ...first.newBaselines[first.identity] };
+    const skillPath = "/home/dev/.codex/skills/low-friction-tech-collab/SKILL.md";
+    remote[skillPath] = sha256("drift");
+    const p2 = await plan({
+      inspect: { ...inspect, fileHashes: remote },
+      baselines: first.newBaselines,
+    });
+    const conflict = p2.conflicts.find((c) => c.path === skillPath)!;
+    expect(conflict.desiredContent).toContain("low-friction-tech-collab");
+    expect(conflict.remoteHash).toBe(sha256("drift"));
+  });
+});
+
+describe("sourceFileForRemotePath（反向回写映射）", () => {
+  const root = "D:/mirror/AgentHub";
+
+  it("三个目标的 skills 文件都能映射回真源 skills/", () => {
+    expect(
+      sourceFileForRemotePath("/home/dev/.gemini/config/skills/a/SKILL.md", "/home/dev", root),
+    ).toBe(join(root, "skills", "a", "SKILL.md"));
+    expect(
+      sourceFileForRemotePath("/home/dev/.claude/skills/a/SKILL.md", "/home/dev", root),
+    ).toBe(join(root, "skills", "a", "SKILL.md"));
+    expect(
+      sourceFileForRemotePath("/home/dev/.codex/skills/a/SKILL.md", "/home/dev", root),
+    ).toBe(join(root, "skills", "a", "SKILL.md"));
+  });
+
+  it("MCP 配置等编译产物不提供反向回写（undefined）", () => {
+    expect(
+      sourceFileForRemotePath("/home/dev/.claude/mcp.json", "/home/dev", root),
+    ).toBeUndefined();
+    expect(
+      sourceFileForRemotePath("/home/dev/.gemini/antigravity/mcp_config.json", "/home/dev", root),
+    ).toBeUndefined();
+    expect(
+      sourceFileForRemotePath("/etc/hosts", "/home/dev", root),
+    ).toBeUndefined();
+  });
+
+  it("homeDir 带尾部斜杠 / 反斜杠也能命中", () => {
+    expect(
+      sourceFileForRemotePath("/home/dev/.codex/skills/a/SKILL.md", "\\home\\dev\\", root),
+    ).toBe(join(root, "skills", "a", "SKILL.md"));
   });
 });

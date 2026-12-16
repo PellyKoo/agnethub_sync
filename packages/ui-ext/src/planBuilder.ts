@@ -1,4 +1,14 @@
-import { TARGETS, compileTarget, diffManifest, sha256 } from "core";
+import * as path from "path";
+import {
+  TARGETS,
+  claudeSkillsRoot,
+  codexSkillsRoot,
+  compileTarget,
+  diffManifest,
+  geminiSkillsRoot,
+  normalizeHome,
+  sha256,
+} from "core";
 import type { DesiredFile } from "core";
 import type { SourceBundle } from "./sourceProvider";
 import type { ProfileEntry } from "./sourceProvider";
@@ -20,7 +30,7 @@ export interface SyncPlan {
   writes: { path: string; content: string; expectedPrevHash?: string }[];
   deletes: string[];
   unchanged: string[];
-  conflicts: { path: string; remoteHash: string }[];
+  conflicts: { path: string; remoteHash: string; desiredContent: string }[];
   /** 本次同步成功后应持久化的完整基线（per identity） */
   newBaselines: BaselineMap;
   varsUsed: Record<string, string>;
@@ -93,6 +103,7 @@ export function buildSyncPlan(input: {
     remote,
     Object.keys(baseline),
   );
+  const desiredContentByPath = new Map(desired.map((d) => [d.path, d.content]));
 
   // 本次全部期望文件的新基线（unchanged 保留原哈希，写入取内容哈希）
   const newBaseline: Record<string, string> = {};
@@ -106,9 +117,33 @@ export function buildSyncPlan(input: {
     writes: toWrite,
     deletes: toDelete,
     unchanged,
-    conflicts: conflicts.map((c) => ({ path: c.path, remoteHash: c.remoteHash })),
+    conflicts: conflicts.map((c) => ({
+      path: c.path,
+      remoteHash: c.remoteHash,
+      desiredContent: desiredContentByPath.get(c.path) ?? "",
+    })),
     newBaselines: { [identity]: newBaseline },
     varsUsed: vars,
     checkBins: [],
   };
+}
+
+/**
+ * 反向回写映射：容器内 skills 文件 → 本机真源 skills/ 下的对应文件路径。
+ * MCP 配置等编译产物不属于真源，返回 undefined（不提供「拉回本机」选项）。
+ */
+export function sourceFileForRemotePath(
+  remotePath: string,
+  homeDir: string,
+  sourceRoot: string,
+): string | undefined {
+  const home = normalizeHome(homeDir);
+  const roots = [geminiSkillsRoot(home), claudeSkillsRoot(home), codexSkillsRoot(home)];
+  for (const r of roots) {
+    if (remotePath.startsWith(r + "/")) {
+      const rel = remotePath.slice(r.length + 1);
+      return path.join(sourceRoot, "skills", ...rel.split("/"));
+    }
+  }
+  return undefined;
 }

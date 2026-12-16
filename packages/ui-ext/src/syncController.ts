@@ -1,11 +1,21 @@
+import * as fs from "fs";
+import * as path from "path";
 import * as vscode from "vscode";
-import { buildSyncPlan, type InspectInfo } from "./planBuilder";
-import { findSecretKeys, readSource, resolveSourceRoot, stdioCommands } from "./sourceProvider";
+import { sha256 } from "core";
+import { buildSyncPlan, sourceFileForRemotePath, type InspectInfo } from "./planBuilder";
+import {
+  findSecretKeys,
+  readSource,
+  resolveSourceRoot,
+  stdioCommands,
+  type SourceBundle,
+} from "./sourceProvider";
 import { SecretManager } from "./secretManager";
 
 const STATE_KEY = "agenthub.baselines";
 const INSPECT_CMD = "agenthub.remote.inspect";
 const APPLY_CMD = "agenthub.remote.apply";
+const PULL_FILE_CMD = "agenthub.remote.pullFile";
 
 /** 全部可能被写入的容器路径（`~` 由远端展开；编译产物按需取用） */
 const INSPECT_TARGET_PATHS = [
@@ -22,6 +32,46 @@ export interface SyncOutcome {
   unchanged: number;
   conflicts: number;
   homeDir: string;
+}
+
+interface ConflictWrite {
+  path: string;
+  content: string;
+}
+
+interface ConflictPull {
+  remotePath: string;
+  localPath: string;
+  content: string;
+  remoteHash: string;
+}
+
+/** 远端 ↔ 真源编译产物的 Diff 视图内容（virtual document） */
+const DIFF_SCHEME = "agenthub-diff";
+const diffContents = new Map<string, string>();
+
+export class DiffContentProvider implements vscode.TextDocumentContentProvider {
+  provideTextDocumentContent(uri: vscode.Uri): string {
+    return diffContents.get(uri.path.slice(1)) ?? "";
+  }
+}
+
+async function showDiffView(
+  filePath: string,
+  remote: string,
+  desired: string,
+): Promise<void> {
+  const tag = sha256(filePath).slice(0, 12);
+  const remoteKey = `remote-${tag}`;
+  const desiredKey = `desired-${tag}`;
+  diffContents.set(remoteKey, remote);
+  diffContents.set(desiredKey, desired);
+  await vscode.commands.executeCommand(
+    "vscode.diff",
+    vscode.Uri.parse(`${DIFF_SCHEME}:/${remoteKey}`),
+    vscode.Uri.parse(`${DIFF_SCHEME}:/${desiredKey}`),
+    `${filePath}（远端 ↔ 真源编译产物）`,
+  );
 }
 
 export class SyncController {
@@ -44,6 +94,62 @@ export class SyncController {
     }
   }
 
+  /** 状态栏漂移提醒（不写入）：连上容器后自动静默调用一次 */
+  async checkDrift(silent: boolean): Promise<void> {
+    let source: SourceBundle;
+    try {
+      source = await readSource(this.sourceRoot());
+    } catch (err) {
+      if (!silent) throw err;
+      this.setStatus("$(eye-closed) AgentHub", String((err as Error).message));
+      return;
+    }
+    try {
+      const inspect = await this.rpc<InspectInfo>(INSPECT_CMD, {
+        targetPaths: INSPECT_TARGET_PATHS,
+      });
+      let secrets: Record<string, string> = {};
+      try {
+        secrets = await this.secrets.getRequired(findSecretKeys(source.template));
+      } catch (err) {
+        if (!silent) throw err;
+        this.setStatus("$(lock) AgentHub", `密钥未配置：${(err as Error).message}`);
+        return;
+      }
+      const baselines =
+        this.context.globalState.get<Record<string, Record<string, string>>>(STATE_KEY) ?? {};
+      const plan = buildSyncPlan({ inspect, source, secrets, baselines });
+      const drift = plan.writes.length + plan.deletes.length + plan.conflicts.length;
+      if (drift === 0) {
+        this.setStatus("$(check-all) AgentHub", `已同步 @ ${inspect.homeDir}`);
+      } else {
+        this.setStatus(
+          `$(alert) AgentHub: 漂移 ${drift}`,
+          `容器 ${inspect.homeDir} 与真源存在漂移：写入 ${plan.writes.length}、删除 ${plan.deletes.length}、冲突 ${plan.conflicts.length}（点击同步）`,
+        );
+        if (!silent) {
+          vscode.window.showInformationMessage(
+            `AgentHub：检测到 ${drift} 处漂移（冲突 ${plan.conflicts.length} 处），执行同步以处理`,
+          );
+        }
+        const autoSync = vscode.workspace
+          .getConfiguration("agenthub")
+          .get<boolean>("autoSync", false);
+        if (autoSync && plan.conflicts.length === 0) {
+          await this.syncCurrentContainer();
+        }
+      }
+    } catch (err) {
+      if (!silent) throw err;
+      this.setStatus("$(circle-slash) AgentHub", `漂移检测失败：${(err as Error).message}`);
+    }
+  }
+
+  private setStatus(text: string, tooltip: string): void {
+    this.status.text = text;
+    this.status.tooltip = tooltip;
+  }
+
   private sourceRoot(): string {
     const configured = vscode.workspace
       .getConfiguration("agenthub")
@@ -64,8 +170,7 @@ export class SyncController {
 
   private async runSync(): Promise<SyncOutcome> {
     // 1. 读取本机真源
-    const root = this.sourceRoot();
-    const source = await readSource(root);
+    const source = await readSource(this.sourceRoot());
 
     // 2. 穿透 RPC 拿容器环境 + 目标路径哈希清单
     const inspect = await this.rpc<InspectInfo>(INSPECT_CMD, {
@@ -81,27 +186,29 @@ export class SyncController {
       this.context.globalState.get<Record<string, Record<string, string>>>(STATE_KEY) ?? {};
     const plan = buildSyncPlan({ inspect, source, secrets, baselines });
 
-    // 5. 漂移冲突：中止写入，绝不盲目覆盖（三选一交互属 Phase 3）
+    // 5. 漂移冲突：三选一（覆盖远端 / 拉回本机真源 / 打开 Diff 视图）
+    let forced: ConflictWrite[] = [];
+    let pulls: ConflictPull[] = [];
+    let skipped: string[] = [];
     if (plan.conflicts.length > 0) {
-      const detail = plan.conflicts.map((c) => c.path).join("\n- ");
-      vscode.window.showErrorMessage(
-        `AgentHub：检测到容器内文件与真源漂移，已中止写入（覆盖远端 / 拉回本机的交互见后续版本）：\n- ${detail}`,
-        { modal: true },
-      );
-      throw new Error(`漂移冲突 ${plan.conflicts.length} 处，已中止`);
+      const resolution = await this.resolveConflicts(plan.conflicts, inspect, source);
+      forced = resolution.forced;
+      pulls = resolution.pulls;
+      skipped = resolution.skipped;
     }
 
-    // 6. 推送增量
-    let appliedCount = 0;
-    let applyConflicts = 0;
-    if (plan.writes.length > 0 || plan.deletes.length > 0) {
+    // 6. 推送增量（覆盖远端的强制写入不带 expectedPrevHash）
+    const writes = [...plan.writes, ...forced];
+    let applied: string[] = [];
+    let applyConflicts: string[] = [];
+    if (writes.length > 0 || plan.deletes.length > 0) {
       const result = await this.rpc<{
         applied: string[];
         conflicts: string[];
         backupDir: string;
-      }>(APPLY_CMD, { writes: plan.writes, deletes: plan.deletes });
-      appliedCount = result.applied.length;
-      applyConflicts = result.conflicts.length;
+      }>(APPLY_CMD, { writes, deletes: plan.deletes });
+      applied = result.applied;
+      applyConflicts = result.conflicts;
       if (result.conflicts.length > 0) {
         vscode.window.showWarningMessage(
           `AgentHub：${result.conflicts.length} 个文件在写入时发生并发冲突，已跳过：${result.conflicts.join(", ")}`,
@@ -109,44 +216,120 @@ export class SyncController {
       }
     }
 
-    // 7. 更新基线（仅成功写入的文件计入新基线）
-    const finalBaselines: Record<string, Record<string, string>> = { ...baselines };
-    const perIdentity = { ...plan.newBaselines[plan.identity] };
-    for (const c of plan.conflicts.map((c) => c.path)) {
-      if (perIdentity[c] === undefined) {
-        // 远端漂移文件保留旧基线之外（基线中本就没有 → 保持缺失）
-        delete perIdentity[c];
-      }
+    // 7. 反向回写：拉回本机真源（skills 文件）
+    for (const p of pulls) {
+      await fs.promises.mkdir(path.dirname(p.localPath), { recursive: true });
+      await fs.promises.writeFile(p.localPath, p.content, "utf8");
     }
+
+    // 8. 基线维护：仅真实落盘 / 拉回的文件计入
+    const finalBaselines: Record<string, Record<string, string>> = { ...baselines };
+    const perIdentity: Record<string, string> = { ...plan.newBaselines[plan.identity] };
+    const appliedSet = new Set(applied);
+    for (const w of writes) {
+      if (!appliedSet.has(w.path)) delete perIdentity[w.path];
+    }
+    for (const p of pulls) perIdentity[p.remotePath] = p.remoteHash;
+    for (const s of skipped) delete perIdentity[s];
     finalBaselines[plan.identity] = perIdentity;
     await this.context.globalState.update(STATE_KEY, finalBaselines);
 
-    // 8. 缺依赖告警（stdio MCP 运行时预检）
+    // 9. stdio MCP 依赖预检告警
     if (inspect.missingBins && inspect.missingBins.length > 0) {
       vscode.window.showWarningMessage(
         `AgentHub：容器内缺少 ${inspect.missingBins.join(", ")}，相关 stdio MCP 服务器将无法启动，建议改走宿主机 HTTP/SSE 网关`,
       );
     }
 
-    const total = plan.writes.length + plan.unchanged.length;
-    if (plan.writes.length === 0 && plan.deletes.length === 0) {
+    // 10. 结果提示与状态栏
+    const appliedCount = applied.length;
+    const skippedCount = skipped.length + applyConflicts.length;
+    if (writes.length === 0 && plan.deletes.length === 0 && pulls.length === 0) {
       vscode.window.showInformationMessage(
         `AgentHub：容器 ${inspect.homeDir} 已与真源一致（${plan.unchanged.length} 个文件）`,
       );
     } else {
+      const parts = [`写入 ${appliedCount} 个文件`];
+      if (pulls.length > 0) parts.push(`拉回 ${pulls.length} 个文件`);
+      if (skippedCount > 0) parts.push(`跳过 ${skippedCount} 个漂移文件`);
       vscode.window.showInformationMessage(
-        `AgentHub：已同步 ${appliedCount}/${total} 个文件到容器 ${inspect.homeDir}`,
+        `AgentHub：${parts.join("，")} → 容器 ${inspect.homeDir}`,
       );
     }
-
-    this.status.text = `$(cloud-upload) AgentHub ✓ ${appliedCount + plan.unchanged.length}`;
-    this.status.tooltip = `AgentHub Sync @ ${inspect.homeDir}（未同步冲突 ${applyConflicts}）`;
+    this.setStatus(
+      skippedCount > 0 ? `$(alert) AgentHub: ${skippedCount} 处漂移` : "$(check-all) AgentHub",
+      `AgentHub Sync @ ${inspect.homeDir}`,
+    );
 
     return {
       applied: appliedCount,
       unchanged: plan.unchanged.length,
-      conflicts: plan.conflicts.length + applyConflicts,
+      conflicts: plan.conflicts.length,
       homeDir: inspect.homeDir,
     };
+  }
+
+  /**
+   * 三选一冲突处理（README §5 防盲目覆盖）：
+   * - 覆盖远端：以真源编译产物强制写入；
+   * - 拉回本机真源：仅 skills 文件可反向回写到真源目录；
+   * - 打开 IDE Diff 视图：远端内容 ↔ 真源编译产物对照，本轮跳过。
+   */
+  private async resolveConflicts(
+    conflicts: { path: string; remoteHash: string; desiredContent: string }[],
+    inspect: InspectInfo,
+    source: SourceBundle,
+  ): Promise<{
+    forced: ConflictWrite[];
+    pulls: ConflictPull[];
+    skipped: string[];
+  }> {
+    const forced: ConflictWrite[] = [];
+    const pulls: ConflictPull[] = [];
+    const skipped: string[] = [];
+
+    for (const c of conflicts) {
+      const localPath = sourceFileForRemotePath(c.path, inspect.homeDir, source.root);
+      const buttons: vscode.MessageItem[] = [
+        { title: "覆盖远端" },
+        ...(localPath ? [{ title: "拉回本机真源" }] : []),
+        { title: "打开 Diff 视图" },
+        { title: "跳过" },
+      ];
+      const picked = await vscode.window.showInformationMessage(
+        `容器内文件已漂移（非上次同步基线）：${c.path}`,
+        { modal: true, detail: "选择处理方式。覆盖前远端会自动保留 .bak 备份。" },
+        ...buttons,
+      );
+      switch (picked?.title) {
+        case "覆盖远端": {
+          forced.push({ path: c.path, content: c.desiredContent });
+          break;
+        }
+        case "拉回本机真源": {
+          const pulled = await this.rpc<{ content: string; sha256: string }>(PULL_FILE_CMD, {
+            path: c.path,
+          });
+          pulls.push({
+            remotePath: c.path,
+            localPath: localPath!,
+            content: pulled.content,
+            remoteHash: pulled.sha256,
+          });
+          break;
+        }
+        case "打开 Diff 视图": {
+          const pulled = await this.rpc<{ content: string; sha256: string }>(PULL_FILE_CMD, {
+            path: c.path,
+          });
+          await showDiffView(c.path, pulled.content, c.desiredContent);
+          skipped.push(c.path);
+          break;
+        }
+        default:
+          skipped.push(c.path);
+      }
+    }
+    return { forced, pulls, skipped };
   }
 }

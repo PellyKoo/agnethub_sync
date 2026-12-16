@@ -23,6 +23,14 @@
       {
         "command": "agenthub.setSecret",
         "title": "AgentHub: Set Secret"
+      },
+      {
+        "command": "agenthub.checkDrift",
+        "title": "AgentHub: Check Drift"
+      },
+      {
+        "command": "agenthub.copyGeminiPrompt",
+        "title": "AgentHub: Copy Gemini Web Sync Prompt"
       }
     ],
     "configuration": {
@@ -32,6 +40,11 @@
           "type": "string",
           "default": "",
           "markdownDescription": "本机唯一真源目录（本地目录 / Git 仓库 / 网盘镜像目录均可）。留空时使用 `~/AgentHub`。"
+        },
+        "agenthub.autoSync": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "漂移检测发现差异且无冲突时自动执行同步；存在冲突时仍会弹三选一，绝不盲目覆盖。"
         }
       }
     }
