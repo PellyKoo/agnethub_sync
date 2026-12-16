@@ -67,6 +67,13 @@ async function showDiffView(
   const desiredKey = `desired-${tag}`;
   diffContents.set(remoteKey, remote);
   diffContents.set(desiredKey, desired);
+  // 虚拟文档内容常驻内存：超过上限时淘汰最旧条目（打开中的旧 Diff 标签页
+  // 会显示为空，重新触发冲突对比即可恢复），避免长期会话无界累积
+  while (diffContents.size > 64) {
+    const oldest = diffContents.keys().next().value;
+    if (oldest === undefined) break;
+    diffContents.delete(oldest);
+  }
   await vscode.commands.executeCommand(
     "vscode.diff",
     vscode.Uri.parse(`${DIFF_SCHEME}:/${remoteKey}`),
