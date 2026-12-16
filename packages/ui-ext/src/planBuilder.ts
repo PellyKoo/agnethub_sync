@@ -1,0 +1,114 @@
+import { TARGETS, compileTarget, diffManifest, sha256 } from "core";
+import type { DesiredFile } from "core";
+import type { SourceBundle } from "./sourceProvider";
+import type { ProfileEntry } from "./sourceProvider";
+
+export interface InspectInfo {
+  homeDir: string;
+  platform: string;
+  envProxy?: string;
+  hostname?: string;
+  missingBins?: string[];
+  fileHashes?: Record<string, string>;
+}
+
+/** 基线持久化结构：identity → path → 上次同步成功时的内容哈希 */
+export type BaselineMap = Record<string, Record<string, string>>;
+
+export interface SyncPlan {
+  identity: string;
+  writes: { path: string; content: string; expectedPrevHash?: string }[];
+  deletes: string[];
+  unchanged: string[];
+  conflicts: { path: string; remoteHash: string }[];
+  /** 本次同步成功后应持久化的完整基线（per identity） */
+  newBaselines: BaselineMap;
+  varsUsed: Record<string, string>;
+  checkBins: string[];
+}
+
+function identityOf(inspect: InspectInfo): string {
+  return `${inspect.platform}:${inspect.homeDir}`;
+}
+
+/** 按 hostname / homeDir 匹配 profile，缺省回退 default */
+export function pickProfile(
+  profiles: SourceBundle["profiles"],
+  inspect: InspectInfo,
+): ProfileEntry | undefined {
+  if (!profiles) return undefined;
+  const entries = Object.values(profiles.profiles ?? {});
+  return (
+    entries.find(
+      (p) =>
+        p.match &&
+        ((p.match.hostname && p.match.hostname === inspect.hostname) ||
+          (p.match.homeDir && p.match.homeDir === inspect.homeDir)),
+    ) ?? profiles.profiles?.default
+  );
+}
+
+function effectiveTargets(entry: ProfileEntry | undefined): readonly string[] {
+  const t = entry?.targets;
+  if (!t || t.length === 0) return TARGETS;
+  return t.filter((x) => (TARGETS as readonly string[]).includes(x));
+}
+
+/**
+ * 纯函数：容器 inspect 结果 + 本机真源 + 密钥 + 历史基线 → 同步计划。
+ * UI 端调度器只负责 RPC 与交互，决策全部在这里（可单测）。
+ */
+export function buildSyncPlan(input: {
+  inspect: InspectInfo;
+  source: SourceBundle;
+  secrets: Record<string, string>;
+  baselines: BaselineMap;
+}): SyncPlan {
+  const { inspect, source, secrets, baselines } = input;
+  const identity = identityOf(inspect);
+  const profile = pickProfile(source.profiles, inspect);
+
+  const vars: Record<string, string> = {
+    REMOTE_HOME: inspect.homeDir,
+    ...(inspect.envProxy ? { CONTAINER_PROXY: inspect.envProxy } : {}),
+    ...(profile?.env ?? {}),
+  };
+
+  const desired: DesiredFile[] = [];
+  for (const target of effectiveTargets(profile)) {
+    const files = compileTarget(
+      target as never,
+      inspect.homeDir,
+      source.template,
+      source.skills,
+      { vars, secrets },
+    );
+    desired.push(...files);
+  }
+
+  const baseline = baselines[identity] ?? {};
+  const remote = inspect.fileHashes ?? {};
+  const { toWrite, toDelete, unchanged, conflicts } = diffManifest(
+    desired,
+    remote,
+    Object.keys(baseline),
+  );
+
+  // 本次全部期望文件的新基线（unchanged 保留原哈希，写入取内容哈希）
+  const newBaseline: Record<string, string> = {};
+  for (const d of desired) {
+    newBaseline[d.path] = d.baselineHash ?? sha256(d.content);
+  }
+  for (const d of toDelete) delete newBaseline[d];
+
+  return {
+    identity,
+    writes: toWrite,
+    deletes: toDelete,
+    unchanged,
+    conflicts: conflicts.map((c) => ({ path: c.path, remoteHash: c.remoteHash })),
+    newBaselines: { [identity]: newBaseline },
+    varsUsed: vars,
+    checkBins: [],
+  };
+}

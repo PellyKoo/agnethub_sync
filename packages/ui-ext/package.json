@@ -11,17 +11,37 @@
     "ui"
   ],
   "main": "./dist/extension.js",
-  "activationEvents": [],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "contributes": {
     "commands": [
       {
         "command": "agenthub.syncCurrentContainer",
         "title": "AgentHub: Sync Current Container"
+      },
+      {
+        "command": "agenthub.setSecret",
+        "title": "AgentHub: Set Secret"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "AgentHub Sync",
+      "properties": {
+        "agenthub.sourceRoot": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "本机唯一真源目录（本地目录 / Git 仓库 / 网盘镜像目录均可）。留空时使用 `~/AgentHub`。"
+        }
+      }
+    }
   },
   "scripts": {
-    "build": "tsc -p ."
+    "build": "tsc -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "core": "workspace:*"
   },
   "devDependencies": {
     "@types/vscode": "^1.85.0"

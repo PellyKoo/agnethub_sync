@@ -8,7 +8,9 @@ export function claudeSkillsRoot(homeDir: string): string {
 }
 
 export function claudeMcpConfigPath(homeDir: string): string {
-  return posixJoin(homeDir, ".claude.json");
+  // 采用 README 允许的 ~/.claude/mcp.json：独立文件、归插件所有，
+  // 避免首次同步就撞上用户既有 ~/.claude.json 的冲突保护。
+  return posixJoin(homeDir, ".claude/mcp.json");
 }
 
 /**

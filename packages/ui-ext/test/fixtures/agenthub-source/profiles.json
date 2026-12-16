@@ -1,0 +1,12 @@
+{
+  "profiles": {
+    "dev-box": {
+      "match": { "hostname": "dev-box" },
+      "env": { "HOST_GATEWAY_URL": "http://172.17.0.1:8787" },
+      "targets": ["antigravity", "claude-code", "codex"]
+    },
+    "default": {
+      "env": { "HOST_GATEWAY_URL": "http://host.docker.internal:8787" }
+    }
+  }
+}

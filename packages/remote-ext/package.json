@@ -33,7 +33,11 @@
     ]
   },
   "scripts": {
-    "build": "tsc -p ."
+    "build": "tsc -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "core": "workspace:*"
   },
   "devDependencies": {
     "@types/vscode": "^1.85.0"

@@ -31,12 +31,20 @@ importers:
         version: 20.19.43
 
   packages/remote-ext:
+    dependencies:
+      core:
+        specifier: workspace:*
+        version: link:../core
     devDependencies:
       '@types/vscode':
         specifier: ^1.85.0
         version: 1.146.0
 
   packages/ui-ext:
+    dependencies:
+      core:
+        specifier: workspace:*
+        version: link:../core
     devDependencies:
       '@types/vscode':
         specifier: ^1.85.0

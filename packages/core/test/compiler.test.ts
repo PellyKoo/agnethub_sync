@@ -58,7 +58,7 @@ describe("三方言编译（Phase 1 验收）", () => {
 
   it("Claude Code：type:\"http\" + url、保留 allowed-tools", () => {
     const files = all["claude-code"];
-    const cfg = JSON.parse(byPath(files, "/root/.claude.json").content);
+    const cfg = JSON.parse(byPath(files, "/root/.claude/mcp.json").content);
     const docs = cfg.mcpServers["internal-docs"];
     expect(docs.type).toBe("http");
     expect(docs.url).toBe("http://172.17.0.1:8787/mcp/docs");
