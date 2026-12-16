@@ -83,6 +83,8 @@ export function buildSyncPlan(input: {
     ...(profile?.env ?? {}),
   };
 
+  const baseline = baselines[identity] ?? {};
+
   const desired: DesiredFile[] = [];
   for (const target of effectiveTargets(profile)) {
     const files = compileTarget(
@@ -92,10 +94,11 @@ export function buildSyncPlan(input: {
       source.skills,
       { vars, secrets },
     );
-    desired.push(...files);
+    // 挂上上次同步基线哈希：远端仍等于基线而真源已更新时，
+    // diffManifest 才能走「正常推进覆盖（expectedPrevHash）」而非误判冲突。
+    desired.push(...files.map((f) => ({ ...f, baselineHash: baseline[f.path] })));
   }
 
-  const baseline = baselines[identity] ?? {};
   const remote = inspect.fileHashes ?? {};
   const { toWrite, toDelete, unchanged, conflicts } = diffManifest(
     desired,
@@ -104,10 +107,10 @@ export function buildSyncPlan(input: {
   );
   const desiredContentByPath = new Map(desired.map((d) => [d.path, d.content]));
 
-  // 本次全部期望文件的新基线（unchanged 保留原哈希，写入取内容哈希）
+  // 新基线 = 本次期望内容的哈希（unchanged 时与远端一致；写入后即新内容）
   const newBaseline: Record<string, string> = {};
   for (const d of desired) {
-    newBaseline[d.path] = d.baselineHash ?? sha256(d.content);
+    newBaseline[d.path] = sha256(d.content);
   }
   for (const d of toDelete) delete newBaseline[d];
 

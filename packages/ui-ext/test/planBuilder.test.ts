@@ -90,6 +90,27 @@ describe("buildSyncPlan", () => {
     expect(p.writes.every((w) => w.path.startsWith("/home/dev/.codex"))).toBe(true);
   });
 
+  it("真源更新、远端仍在基线 → 正常推进覆盖（带 expectedPrevHash），而非冲突", async () => {
+    const first = await plan();
+    const source = await readSource(FIXTURE);
+    source.skills[0] = { ...source.skills[0], content: "本地真源更新后的内容" };
+    const p2 = await plan({
+      source,
+      inspect: { ...inspect, fileHashes: first.newBaselines[first.identity] },
+      baselines: first.newBaselines,
+    });
+    const skillPaths = p2.writes
+      .map((w) => w.path)
+      .filter((p) => p.endsWith("low-friction-tech-collab/SKILL.md"));
+    expect(skillPaths).toHaveLength(3);
+    expect(p2.conflicts).toHaveLength(0);
+    for (const w of p2.writes) {
+      if (w.path.endsWith("low-friction-tech-collab/SKILL.md")) {
+        expect(w.expectedPrevHash).toBe(first.newBaselines[first.identity][w.path]);
+      }
+    }
+  });
+
   it("写盘产物与 fixture 真源内容一致（哈希链路）", async () => {
     const p = await plan();
     const skillFile = p.writes.find(

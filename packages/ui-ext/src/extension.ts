@@ -26,9 +26,15 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("agenthub.setSecret", () =>
       promptAndStoreSecret(context.secrets),
     ),
-    vscode.commands.registerCommand("agenthub.checkDrift", () =>
-      controller.checkDrift(false),
-    ),
+    vscode.commands.registerCommand("agenthub.checkDrift", async () => {
+      try {
+        await controller.checkDrift(false);
+      } catch (err) {
+        vscode.window.showErrorMessage(
+          `AgentHub 漂移检测失败：${(err as Error).message}`,
+        );
+      }
+    }),
     vscode.commands.registerCommand("agenthub.copyGeminiPrompt", async () => {
       try {
         const source = await readSource(
