@@ -28,6 +28,12 @@ describe("readSource", () => {
     const source = await readSource(join(__dirname, "fixtures", "agenthub-source-bom"));
     expect(source.template.servers["internal-docs"].transport).toBe("http");
   });
+
+  it("profiles.json 损坏时报错，绝不静默丢掉环境变量配置", async () => {
+    await expect(
+      readSource(join(__dirname, "fixtures", "agenthub-source-bad-profile")),
+    ).rejects.toThrow(/profiles\.json/);
+  });
 });
 
 describe("findSecretKeys / stdioCommands", () => {

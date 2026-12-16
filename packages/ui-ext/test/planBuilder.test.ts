@@ -110,6 +110,25 @@ describe("buildSyncPlan", () => {
     expect(new Set(p.writes.map((w) => w.path)).size).toBe(4);
   });
 
+  it("profile 按 homeDir 匹配时容忍尾部斜杠（归一化比较）", async () => {
+    const source = await readSource(FIXTURE);
+    source.profiles = {
+      profiles: {
+        box: {
+          match: { homeDir: "/home/dev/" },
+          env: { HOST_GATEWAY_URL: "http://172.17.0.1:8787" },
+          targets: ["claude-code"],
+        },
+      },
+    };
+    const p = await plan({ source });
+    expect(p.writes).toHaveLength(2); // claude skills + mcp.json
+    const cfg = JSON.parse(
+      p.writes.find((w) => w.path === "/home/dev/.claude/mcp.json")!.content,
+    );
+    expect(cfg.mcpServers["internal-docs"].url).toBe("http://172.17.0.1:8787/mcp/docs");
+  });
+
   it("真源更新、远端仍在基线 → 正常推进覆盖（带 expectedPrevHash），而非冲突", async () => {
     const first = await plan();
     const source = await readSource(FIXTURE);

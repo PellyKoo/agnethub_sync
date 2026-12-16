@@ -85,13 +85,25 @@ export async function readSource(root: string): Promise<SourceBundle> {
 
   let profiles: ProfilesFile | undefined;
   const profilesPath = path.join(root, "profiles.json");
-  try {
-    profiles = JSON.parse(stripBom(await fs.promises.readFile(profilesPath, "utf8")));
-  } catch {
-    profiles = undefined; // 可选文件
+  if (await existsFile(profilesPath)) {
+    // 文件存在但解析失败必须报错：静默丢掉 profile 会让其中的环境变量
+    // （如 HOST_GATEWAY_URL）失效，编译出的容器配置悄悄变成空值。
+    try {
+      profiles = JSON.parse(stripBom(await fs.promises.readFile(profilesPath, "utf8")));
+    } catch (err) {
+      throw new Error(`读取 profiles.json 失败（${profilesPath}）：${String(err)}`);
+    }
   }
 
   return { root, skills, template, profiles };
+}
+
+async function existsFile(p: string): Promise<boolean> {
+  try {
+    return (await fs.promises.stat(p)).isFile();
+  } catch {
+    return false;
+  }
 }
 
 /** 从模板中扫描全部 ${secret:KEY} 占位符（预检密钥缺失） */

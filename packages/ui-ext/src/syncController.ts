@@ -29,6 +29,7 @@ const INSPECT_TARGET_PATHS = [
 
 export interface SyncOutcome {
   applied: number;
+  deleted: number;
   unchanged: number;
   conflicts: number;
   homeDir: string;
@@ -241,28 +242,32 @@ export class SyncController {
       );
     }
 
-    // 10. 结果提示与状态栏
-    const appliedCount = applied.length;
-    const skippedCount = skipped.length + applyConflicts.length;
-    if (writes.length === 0 && plan.deletes.length === 0 && pulls.length === 0) {
+    // 10. 结果提示与状态栏（写入与删除分开统计，避免误导）
+    const deleteSet = new Set(plan.deletes);
+    const writtenCount = applied.filter((p) => !deleteSet.has(p)).length;
+    const deletedCount = applied.length - writtenCount;
+      const skippedCount = skipped.length + applyConflicts.length;
+        if (writes.length === 0 && plan.deletes.length === 0 && pulls.length === 0) {
       vscode.window.showInformationMessage(
-        `AgentHub：容器 ${inspect.homeDir} 已与真源一致（${plan.unchanged.length} 个文件）`,
+    `AgentHub：容器 ${inspect.homeDir} 已与真源一致（${plan.unchanged.length} 个文件）`,
       );
-    } else {
-      const parts = [`写入 ${appliedCount} 个文件`];
-      if (pulls.length > 0) parts.push(`拉回 ${pulls.length} 个文件`);
+      } else {
+      const parts = [`写入 ${writtenCount} 个文件`];
+      if (deletedCount > 0) parts.push(`删除 ${deletedCount} 个文件`);
+        if (pulls.length > 0) parts.push(`拉回 ${pulls.length} 个文件`);
       if (skippedCount > 0) parts.push(`跳过 ${skippedCount} 个漂移文件`);
-      vscode.window.showInformationMessage(
-        `AgentHub：${parts.join("，")} → 容器 ${inspect.homeDir}`,
+    vscode.window.showInformationMessage(
+    `AgentHub：${parts.join("，")} → 容器 ${inspect.homeDir}`,
       );
-    }
+      }
     this.setStatus(
-      skippedCount > 0 ? `$(alert) AgentHub: ${skippedCount} 处漂移` : "$(check-all) AgentHub",
-      `AgentHub Sync @ ${inspect.homeDir}`,
-    );
+skippedCount > 0 ? `$(alert) AgentHub: ${skippedCount} 处漂移` : "$(check-all) AgentHub",
+    `AgentHub Sync @ ${inspect.homeDir}`,
+      );
 
-    return {
-      applied: appliedCount,
+      return {
+      applied: writtenCount,
+    deleted: deletedCount,
       unchanged: plan.unchanged.length,
       conflicts: plan.conflicts.length,
       homeDir: inspect.homeDir,

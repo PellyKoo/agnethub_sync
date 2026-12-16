@@ -37,19 +37,20 @@ export interface SyncPlan {
   checkBins: string[];
 }
 
-/** 按 hostname / homeDir 匹配 profile，缺省回退 default */
+/** 按 hostname / homeDir 匹配 profile，缺省回退 default（homeDir 归一化后比较，容忍尾部斜杠） */
 export function pickProfile(
   profiles: SourceBundle["profiles"],
   inspect: InspectInfo,
 ): ProfileEntry | undefined {
   if (!profiles) return undefined;
+  const homeDir = normalizeHome(inspect.homeDir);
   const entries = Object.values(profiles.profiles ?? {});
   return (
     entries.find(
       (p) =>
         p.match &&
         ((p.match.hostname && p.match.hostname === inspect.hostname) ||
-          (p.match.homeDir && p.match.homeDir === inspect.homeDir)),
+          (p.match.homeDir && normalizeHome(p.match.homeDir) === homeDir)),
     ) ?? profiles.profiles?.default
   );
 }
