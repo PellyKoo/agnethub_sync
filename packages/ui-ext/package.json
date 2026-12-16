@@ -4,6 +4,11 @@
   "description": "本机真源读取、密钥渲染与同步调度（运行在 UI Host）",
   "version": "0.1.0",
   "publisher": "agenthub",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/PellyKoo/agnethub_sync"
+  },
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -50,13 +55,12 @@
     }
   },
   "scripts": {
-    "build": "tsc -p .",
-    "test": "vitest run"
-  },
-  "dependencies": {
-    "core": "workspace:*"
+    "build": "tsc -p . && esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node18 --external:vscode --outfile=dist/extension.js",
+    "test": "vitest run",
+    "package": "vsce package --no-dependencies"
   },
   "devDependencies": {
-    "@types/vscode": "^1.85.0"
+    "@types/vscode": "^1.85.0",
+    "core": "workspace:*"
   }
 }
