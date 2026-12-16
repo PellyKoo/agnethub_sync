@@ -6,7 +6,7 @@ import {
   readSource,
   resolveSourceRoot,
   stdioCommands,
-} from "../src/sourceProvider";
+} from "../src/ui/sourceProvider";
 
 const FIXTURE = join(__dirname, "fixtures", "agenthub-source");
 

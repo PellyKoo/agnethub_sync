@@ -24,8 +24,6 @@ importers:
         specifier: ^2.1.9
         version: 2.1.9(@types/node@20.19.43)
 
-  extension-pack: {}
-
   packages/core:
     dependencies:
       smol-toml:
@@ -36,16 +34,7 @@ importers:
         specifier: ^20.17.0
         version: 20.19.43
 
-  packages/remote-ext:
-    devDependencies:
-      '@types/vscode':
-        specifier: ^1.85.0
-        version: 1.146.0
-      core:
-        specifier: workspace:*
-        version: link:../core
-
-  packages/ui-ext:
+  packages/extension:
     devDependencies:
       '@types/vscode':
         specifier: ^1.85.0

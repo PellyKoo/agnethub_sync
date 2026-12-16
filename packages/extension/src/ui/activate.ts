@@ -4,7 +4,8 @@ import { SecretManager, promptAndStoreSecret } from "./secretManager";
 import { readSource } from "./sourceProvider";
 import { DiffContentProvider, SyncController } from "./syncController";
 
-export function activate(context: vscode.ExtensionContext): void {
+/** UI 端角色：运行在本机扩展宿主（状态栏、命令、漂移检测调度） */
+export function activateUiRole(context: vscode.ExtensionContext): void {
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   status.command = "agenthub.syncCurrentContainer";
   status.text = "$(cloud-upload) AgentHub";
@@ -55,8 +56,4 @@ export function activate(context: vscode.ExtensionContext): void {
   setTimeout(() => {
     void controller.checkDrift(true);
   }, 5000);
-}
-
-export function deactivate(): void {
-  /* noop */
 }

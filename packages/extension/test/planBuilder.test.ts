@@ -1,8 +1,8 @@
 import { readFile } from "fs/promises";
 import { join } from "path";
 import { describe, expect, it } from "vitest";
-import { buildSyncPlan, sourceFileForRemotePath } from "../src/planBuilder";
-import { readSource } from "../src/sourceProvider";
+import { buildSyncPlan, sourceFileForRemotePath } from "../src/ui/planBuilder";
+import { readSource } from "../src/ui/sourceProvider";
 import { sha256 } from "core";
 
 const FIXTURE = join(__dirname, "fixtures", "agenthub-source");

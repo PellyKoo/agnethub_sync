@@ -1,7 +1,7 @@
 {
-  "name": "ui-ext",
-  "displayName": "AgentHub Sync — UI",
-  "description": "本机真源读取、密钥渲染与同步调度（运行在 UI Host）",
+  "name": "agenthub-sync",
+  "displayName": "AgentHub Sync",
+  "description": "跨工具、多容器 IDE 配置同步：连上哪个容器，就把 Skills 与编译后的 MCP 配置注入哪个容器（单文件双角色：本机运行 UI 端、容器内运行执行端）",
   "version": "0.1.0",
   "publisher": "agenthub",
   "license": "MIT",
@@ -13,11 +13,15 @@
     "vscode": "^1.85.0"
   },
   "extensionKind": [
-    "ui"
+    "ui",
+    "workspace"
   ],
   "main": "./dist/extension.js",
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onCommand:agenthub.remote.inspect",
+    "onCommand:agenthub.remote.apply",
+    "onCommand:agenthub.remote.pullFile"
   ],
   "contributes": {
     "commands": [
@@ -36,6 +40,18 @@
       {
         "command": "agenthub.copyGeminiPrompt",
         "title": "AgentHub: Copy Gemini Web Sync Prompt"
+      },
+      {
+        "command": "agenthub.remote.inspect",
+        "title": "AgentHub (Remote): Inspect Container"
+      },
+      {
+        "command": "agenthub.remote.apply",
+        "title": "AgentHub (Remote): Apply Files"
+      },
+      {
+        "command": "agenthub.remote.pullFile",
+        "title": "AgentHub (Remote): Pull File"
       }
     ],
     "configuration": {

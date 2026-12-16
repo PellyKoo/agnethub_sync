@@ -23,13 +23,13 @@ VS Code / Antigravity 的远程架构严格隔离了两个宿主进程：
 * **UI 扩展（`extensionKind: ["ui"]`）：** 运行在本机电脑，能读本机真源目录与系统钥匙串，但**无法直接获取远程容器的 `$HOME` 路径或执行容器内依赖检查**。
 * **Workspace 扩展（`extensionKind: ["workspace"]`）：** 运行在已连接的容器内部，能直接读写容器的 `~/.gemini/`、`~/.claude/` 并检查容器环境，但**读不到本机的真源目录**。
 
-### 2.2 破局方案：Extension Pack + 内置跨端 RPC
+### 2.2 破局方案：单文件双角色扩展 + 内置跨端 RPC
 
-将插件拆分为 **1 个扩展包（Extension Pack）包含 2 个轻量扩展**，利用 IDE 原生支持跨宿主转发的 `vscode.commands.executeCommand` 通道通信，**完全绕开 Docker 权限、SSH 密钥二次配置和宿主机挂载限制**。
+整个插件收敛为 **1 个双角色扩展（`agenthub-sync.vsix`）**，同一份文件安装到两侧宿主后各承担一种角色：安装在本机的实例（`extensionKind: ["ui","workspace"]`，本机实例）读取真源、渲染密钥、负责调度；安装进容器的实例探测环境、执行写盘。跨宿主通信仍利用 IDE 原生支持跨宿主转发的 `vscode.commands.executeCommand` 通道，**完全绕开 Docker 权限、SSH 密钥二次配置和宿主机挂载限制**。
 
 ```text
 [本机电脑 (UI Host)]                           [运行中的容器 (Workspace Host)]
-  ui-ext (extensionKind: ["ui"])                 remote-ext (extensionKind: ["workspace"])
+  agenthub-sync 本机实例（UI 角色）              agenthub-sync 容器实例（Workspace 角色）
    ├── 读取本机真源 (Git / Drive 镜像目录)          ├── 探测 $HOME / 代理 / which uvx
    ├── 读取 SecretStorage 密钥                    ├── 计算容器内现有文件 SHA-256
    ├── 方言编译器 (packages/core)                 └── 原子写盘 (无 BOM UTF-8) + .bak 备份
@@ -97,7 +97,7 @@ AgentHub/
 
 ## 4. 工程目录与模块接口
 
-采用 TypeScript Monorepo（`pnpm workspace`），打包时分别产出 `ui-ext`、`remote-ext` 和入口 `extension-pack` 三个 `.vsix`（或发布到 Open VSX / VS Marketplace 作为 Extension Pack）：
+采用 TypeScript Monorepo（`pnpm workspace`），打包时产出**单个** `agenthub-sync.vsix`（双角色扩展：同一文件分别安装到本机与容器两侧宿主，或发布到 Open VSX / VS Marketplace 后在两侧各安装一次）：
 
 ```text
 agenthub-sync/
@@ -106,14 +106,15 @@ agenthub-sync/
 │   │   ├── compiler/          # 各厂商方言适配器（gemini.ts / claude.ts / codex.ts）
 │   │   ├── template.ts        # 变量替换（${REMOTE_HOME}, ${secret:XXX}）
 │   │   └── diff.ts            # SHA-256 清单比对与三向冲突检测
-│   ├── ui-ext/                # extensionKind: ["ui"]（运行在本机）
-│   │   ├── sourceProvider.ts  # 读取本地/Git/Drive 镜像目录
-│   │   ├── secretManager.ts   # 封装 vscode.SecretStorage
-│   │   └── syncController.ts  # 侧边栏 TreeView、状态栏、RPC 调度
-│   └── remote-ext/            # extensionKind: ["workspace"]（运行在容器）
-│       ├── envProbe.ts        # 探测 $HOME、代理变量、command 是否存在（which uvx/node）
-│       └── fsApplier.ts       # 原子写盘（无 BOM UTF-8）、备份与回滚
-└── extension-pack/            # 聚合 ui-ext 与 remote-ext 的壳包
+│   └── extension/             # 唯一扩展包：agenthub-sync（extensionKind: ["ui","workspace"]）
+│       └── src/
+│           ├── ui/            # 运行在本机实例：真源读取、密钥、状态栏与 RPC 调度
+│           │   ├── sourceProvider.ts  # 读取本地/Git/Drive 镜像目录
+│           │   ├── secretManager.ts  # 封装 vscode.SecretStorage
+│           │   └── syncController.ts  # 状态栏、漂移检测、冲突三选一
+│           └── remote/        # 运行在容器实例：探测与原子写盘
+│               ├── envProbe.ts  # 探测 $HOME、代理变量、command 是否存在（which uvx/node）
+│               └── fsApplier.ts # 原子写盘（无 BOM UTF-8）、备份与回滚
 ```
 
 ### 跨端 RPC 契约（内部命令）

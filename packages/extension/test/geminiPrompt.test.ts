@@ -1,7 +1,7 @@
 import { join } from "path";
 import { describe, expect, it } from "vitest";
-import { buildGeminiPrompt } from "../src/geminiPrompt";
-import { readSource } from "../src/sourceProvider";
+import { buildGeminiPrompt } from "../src/ui/geminiPrompt";
+import { readSource } from "../src/ui/sourceProvider";
 
 const FIXTURE = join(__dirname, "fixtures", "agenthub-source");
 
