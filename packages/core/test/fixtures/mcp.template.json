@@ -1,0 +1,22 @@
+{
+  "servers": {
+    "internal-docs": {
+      "transport": "http",
+      "url": "${HOST_GATEWAY_URL}/mcp/docs",
+      "headers": {
+        "Authorization": "Bearer ${secret:DOCS_API_KEY}"
+      },
+      "allowed-tools": ["mcp__internal_docs__search"],
+      "targets": ["antigravity", "claude-code", "codex"]
+    },
+    "local-sqlite": {
+      "transport": "stdio",
+      "command": "uvx",
+      "args": ["mcp-server-sqlite", "--db-path", "${REMOTE_HOME}/data/app.db"],
+      "env": {
+        "HTTP_PROXY": "${CONTAINER_PROXY}"
+      },
+      "targets": ["antigravity", "claude-code"]
+    }
+  }
+}
