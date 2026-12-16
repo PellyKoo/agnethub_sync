@@ -38,6 +38,13 @@ describe("renderString", () => {
       renderString("Bearer ${secret:MISSING}", { vars: {}, secrets: {} }),
     ).toThrow(/MISSING/);
   });
+
+  it("不合规格的占位符（如密钥名含空格）不静默透传进产物", () => {
+    expect(() =>
+      renderString("Bearer ${secret:BAD KEY}", ctx),
+    ).toThrow(/占位符/);
+    expect(() => renderString("a ${foo bar} b", ctx)).toThrow(/占位符/);
+  });
 });
 
 describe("renderDeep", () => {

@@ -113,4 +113,26 @@ describe("三方言编译（Phase 1 验收）", () => {
     ], { vars: {}, secrets: {} });
     expect(out[0].content.charCodeAt(0)).not.toBe(0xfeff);
   });
+
+  it("模板缺 url / command 时编译报错，而非静默产出残缺配置", () => {
+    const httpNoUrl = {
+      servers: { "bad-http": { transport: "http" } },
+    } as unknown as McpTemplate;
+    expect(() =>
+      compileTarget("antigravity", "/root", httpNoUrl, [], {
+        vars: {},
+        secrets: {},
+      }),
+    ).toThrow(/url/i);
+
+    const stdioNoCmd = {
+      servers: { "bad-stdio": { transport: "stdio" } },
+    } as unknown as McpTemplate;
+    expect(() =>
+      compileTarget("codex", "/root", stdioNoCmd, [], {
+        vars: {},
+        secrets: {},
+      }),
+    ).toThrow(/command/i);
+  });
 });
