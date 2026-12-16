@@ -90,6 +90,26 @@ describe("buildSyncPlan", () => {
     expect(p.writes.every((w) => w.path.startsWith("/home/dev/.codex"))).toBe(true);
   });
 
+  it("profiles targets 全部非法 → 报错中止，绝不进入空 desired 的删除路径", async () => {
+    const source = await readSource(FIXTURE);
+    source.profiles = {
+      profiles: { bad: { match: { hostname: "dev-box" }, targets: ["anti-gravity", "typo"] } },
+    };
+    await expect(plan({ source })).rejects.toThrow(/targets/);
+  });
+
+  it("profiles targets 重复项去重，不产生重复写入", async () => {
+    const source = await readSource(FIXTURE);
+    source.profiles = {
+      profiles: {
+        dup: { match: { hostname: "dev-box" }, targets: ["codex", "codex", "antigravity"] },
+      },
+    };
+    const p = await plan({ source });
+    expect(p.writes).toHaveLength(4); // codex 2 + antigravity 2
+    expect(new Set(p.writes.map((w) => w.path)).size).toBe(4);
+  });
+
   it("真源更新、远端仍在基线 → 正常推进覆盖（带 expectedPrevHash），而非冲突", async () => {
     const first = await plan();
     const source = await readSource(FIXTURE);

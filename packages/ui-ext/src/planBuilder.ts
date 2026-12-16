@@ -57,7 +57,17 @@ export function pickProfile(
 function effectiveTargets(entry: ProfileEntry | undefined): readonly string[] {
   const t = entry?.targets;
   if (!t || t.length === 0) return TARGETS;
-  return t.filter((x) => (TARGETS as readonly string[]).includes(x));
+  const valid = [...new Set(t)].filter((x) =>
+    (TARGETS as readonly string[]).includes(x),
+  );
+  if (valid.length === 0) {
+    // 显式 targets 全部非法时若放任返回空集合，desired 为空 → 同步会删除
+    // 全部受管文件。宁可中止并给出可读错误。
+    throw new Error(
+      `profiles.json 的 targets 配置无有效值（${t.join(", ")}），有效取值：antigravity / claude-code / codex`,
+    );
+  }
+  return valid;
 }
 
 /**

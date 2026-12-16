@@ -1,7 +1,7 @@
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import type { McpTemplate, SkillsSourceFile, TargetId } from "core";
+import { stripBom, type McpTemplate, type SkillsSourceFile, type TargetId } from "core";
 
 /** profiles.json：按容器名/主机名匹配的环境变量与启用清单 */
 export interface ProfileEntry {
@@ -74,7 +74,8 @@ export async function readSource(root: string): Promise<SourceBundle> {
   const templatePath = path.join(root, "mcp.template.json");
   let template: McpTemplate;
   try {
-    template = JSON.parse(await fs.promises.readFile(templatePath, "utf8"));
+    // 剥离 UTF-8 BOM：Windows 本机编辑的 JSON 偶发带 BOM 头，直接 parse 会失败
+    template = JSON.parse(stripBom(await fs.promises.readFile(templatePath, "utf8")));
   } catch (err) {
     throw new Error(`读取 mcp.template.json 失败（${templatePath}）：${String(err)}`);
   }
@@ -85,7 +86,7 @@ export async function readSource(root: string): Promise<SourceBundle> {
   let profiles: ProfilesFile | undefined;
   const profilesPath = path.join(root, "profiles.json");
   try {
-    profiles = JSON.parse(await fs.promises.readFile(profilesPath, "utf8"));
+    profiles = JSON.parse(stripBom(await fs.promises.readFile(profilesPath, "utf8")));
   } catch {
     profiles = undefined; // 可选文件
   }

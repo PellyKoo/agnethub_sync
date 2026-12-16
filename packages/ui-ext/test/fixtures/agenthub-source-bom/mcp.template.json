@@ -1,0 +1,9 @@
+﻿{
+  "servers": {
+    "internal-docs": {
+      "transport": "http",
+      "url": "${HOST_GATEWAY_URL}/mcp/docs",
+      "targets": ["antigravity"]
+    }
+  }
+}

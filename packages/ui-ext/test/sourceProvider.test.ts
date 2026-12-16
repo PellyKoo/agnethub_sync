@@ -23,6 +23,11 @@ describe("readSource", () => {
   it("真源目录不存在 → 报错并给出指引", async () => {
     await expect(readSource(join(FIXTURE, "not-exist"))).rejects.toThrow(/真源目录不存在/);
   });
+
+  it("mcp.template.json 带 UTF-8 BOM 也能正常解析（Windows 编辑痕迹）", async () => {
+    const source = await readSource(join(__dirname, "fixtures", "agenthub-source-bom"));
+    expect(source.template.servers["internal-docs"].transport).toBe("http");
+  });
 });
 
 describe("findSecretKeys / stdioCommands", () => {
