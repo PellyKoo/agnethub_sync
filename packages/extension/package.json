@@ -21,7 +21,8 @@
     "onStartupFinished",
     "onCommand:agenthub.remote.inspect",
     "onCommand:agenthub.remote.apply",
-    "onCommand:agenthub.remote.pullFile"
+    "onCommand:agenthub.remote.pullFile",
+    "onCommand:agenthub.pullContainerToSource"
   ],
   "contributes": {
     "commands": [
@@ -32,6 +33,10 @@
       {
         "command": "agenthub.syncCurrentContainer",
         "title": "AgentHub: Sync Current Container"
+      },
+      {
+        "command": "agenthub.pullContainerToSource",
+        "title": "AgentHub: Pull Container To Source"
       },
       {
         "command": "agenthub.setSecret",

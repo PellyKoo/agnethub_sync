@@ -103,6 +103,14 @@ export function openConfigPanel(
         }
         break;
       }
+      case "pullToSource": {
+        try {
+          await controller.pullContainerToSource();
+        } catch {
+          /* 失败已在控制器内以通知形式提示 */
+        }
+        break;
+      }
       case "checkDrift": {
         try {
           await controller.checkDrift(false);
@@ -196,7 +204,8 @@ function renderHtml(panel: vscode.WebviewPanel, state: PanelState): string {
 <h2>AgentHub Sync 配置中心</h2>
 <div class="card">
   <div class="row">
-    <button class="primary" data-action="sync">立即同步当前容器</button>
+    <button class="primary" data-action="sync">本地 → 容器：立即同步</button>
+    <button class="primary" data-action="pull">容器 → 本地：拉回真源</button>
     <button class="secondary" data-action="drift">检测漂移</button>
     <button class="secondary" data-action="refresh">刷新</button>
   </div>
@@ -231,7 +240,11 @@ ${renderRemoteSection(state)}
     while (el && el !== document && !el.getAttribute("data-action")) { el = el.parentElement; }
     if (!el || !el.getAttribute) { return; }
     var action = el.getAttribute("data-action");
-    if (action === "refresh" || action === "sync" || action === "drift") { send({ type: action === "sync" ? "syncNow" : action === "drift" ? "checkDrift" : "refresh" }); return; }
+    if (action === "refresh" || action === "sync" || action === "drift" || action === "pull") {
+      var typeMap = { refresh: "refresh", sync: "syncNow", drift: "checkDrift", pull: "pullToSource" };
+      send({ type: typeMap[action] });
+      return;
+    }
     if (action === "saveRoot") { send({ type: "setSourceRoot", value: document.getElementById("sourceRoot").value }); return; }
     if (action === "browseRoot") { send({ type: "browseSourceRoot" }); return; }
     if (action === "openRoot") { send({ type: "openSourceRoot" }); return; }

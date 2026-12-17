@@ -28,6 +28,9 @@ export function activateUiRole(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("agenthub.syncCurrentContainer", () =>
       controller.syncCurrentContainer(),
     ),
+    vscode.commands.registerCommand("agenthub.pullContainerToSource", () =>
+      controller.pullContainerToSource(),
+    ),
     vscode.commands.registerCommand("agenthub.setSecret", () =>
       promptAndStoreSecret(context.secrets),
     ),

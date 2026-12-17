@@ -1,8 +1,14 @@
 import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
-import { sha256 } from "core";
-import { buildSyncPlan, sourceFileForRemotePath, type InspectInfo } from "./planBuilder";
+import { sha256, normalizeHome } from "core";
+import {
+  buildPullPlan,
+  buildSyncPlan,
+  pickProfile,
+  sourceFileForRemotePath,
+  type InspectInfo,
+} from "./planBuilder";
 import {
   findSecretKeys,
   readSource,
@@ -35,6 +41,17 @@ export interface SyncOutcome {
   homeDir: string;
 }
 
+export interface PullOutcome {
+  pulled: number;
+  newFiles: number;
+  conflicts: number;
+  overrides: number;
+  keptLocal: number;
+  remoteGone: number;
+  snapshots: number;
+  homeDir: string;
+}
+
 interface ConflictWrite {
   path: string;
   content: string;
@@ -57,12 +74,38 @@ export class DiffContentProvider implements vscode.TextDocumentContentProvider {
   }
 }
 
+/**
+ * 快照脱敏：把容器配置中的明文密钥值还原为 ${secret:KEY}、
+ * 已渲染变量值还原为 ${REMOTE_HOME}/${CONTAINER_PROXY} 等，
+ * 保证拉回快照绝不携带密钥明文。替换按「值更长优先」，避免短值
+ * 是长值子串时破坏还原。
+ */
+function sanitizeForSnapshot(
+  content: string,
+  secrets: Record<string, string>,
+  vars: Record<string, string>,
+): string {
+  let out = content;
+  const secretPairs = Object.entries(secrets)
+    .filter(([, v]) => typeof v === "string" && v.length > 0)
+    .sort((a, b) => b[1].length - a[1].length);
+  for (const [k, v] of secretPairs) {
+    out = out.split(v).join(`\${secret:${k}}`);
+  }
+  const varPairs = Object.entries(vars)
+    .filter(([, v]) => typeof v === "string" && v.length > 0)
+    .sort((a, b) => b[1].length - a[1].length);
+  for (const [k, v] of varPairs) {
+    out = out.split(v).join(`\${${k}}`);
+  }
+  return out;
+}
+
 async function showDiffView(
   filePath: string,
   remote: string,
   desired: string,
-): Promise<void> {
-  const tag = sha256(filePath).slice(0, 12);
+): Promise<void> {  const tag = sha256(filePath).slice(0, 12);
   const remoteKey = `remote-${tag}`;
   const desiredKey = `desired-${tag}`;
   diffContents.set(remoteKey, remote);
@@ -292,6 +335,171 @@ skippedCount > 0 ? `$(alert) AgentHub: ${skippedCount} 处漂移` : "$(check-all
     deleted: deletedCount,
       unchanged: plan.unchanged.length,
       conflicts: plan.conflicts.length,
+      homeDir: inspect.homeDir,
+    };
+  }
+
+  /**
+   * 反向同步：容器 → 本机真源。
+   * - skills：容器较新拉回 / 容器新增拉回 / 双边都改三选一（覆盖本地 / 保留本地 / Diff）；
+   * - 容器已删除的基线文件只报告，绝不自动删本地；
+   * - MCP 配置（编译产物）：拉回为「脱敏快照」到 <真源>/container-snapshot/，
+   *   密钥值还原为 ${secret:KEY}、变量还原为 ${REMOTE_HOME} 等，绝不落盘明文；
+   * - 拉回的文件更新基线，使下一次正向同步判「本地 == 远端 == 基线」零漂移。
+   */
+  async pullContainerToSource(): Promise<PullOutcome | undefined> {
+    try {
+      return await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title: "AgentHub: 容器 → 本机真源" },
+        () => this.runPull(),
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      vscode.window.showErrorMessage(`AgentHub 反向同步失败：${message}`);
+      throw err;
+    }
+  }
+
+  private async runPull(): Promise<PullOutcome> {
+    // 1. 真源 + 容器现状
+    const source = await readSource(this.sourceRoot());
+    const inspect = await this.rpc<InspectInfo>(INSPECT_CMD, {
+      targetPaths: INSPECT_TARGET_PATHS,
+    });
+    const baselines =
+      this.context.globalState.get<Record<string, Record<string, string>>>(STATE_KEY) ?? {};
+    const plan = buildPullPlan({ inspect, source, baselines });
+
+    // 2. 双边都改过的文件：三选一
+    const overrides: {
+      remotePath: string;
+      localPath: string;
+      remoteHash: string;
+      content: string;
+    }[] = [];
+    const keptLocal: string[] = [];
+    for (const c of plan.conflicts) {
+      const picked = await vscode.window.showInformationMessage(
+        `容器与本机真源都改过：${c.remotePath}`,
+        {
+          modal: true,
+          detail:
+            "选择处理方式。「覆盖本地真源」把容器内容写回本机 skills 源文件；「保留本地」跳过（下次正向同步会以本地为准推进）。",
+        },
+        { title: "覆盖本地真源" },
+        { title: "保留本地" },
+        { title: "打开 Diff 视图" },
+      );
+      if (picked?.title === "覆盖本地真源") {
+        const pulled = await this.rpc<{ content: string; sha256: string }>(PULL_FILE_CMD, {
+          path: c.remotePath,
+        });
+        overrides.push({
+          remotePath: c.remotePath,
+          localPath: c.localPath,
+          remoteHash: pulled.sha256 ?? c.remoteHash,
+          content: pulled.content,
+        });
+      } else if (picked?.title === "打开 Diff 视图") {
+        const pulled = await this.rpc<{ content: string }>(PULL_FILE_CMD, { path: c.remotePath });
+        let localContent = "";
+        try {
+          localContent = await fs.promises.readFile(c.localPath, "utf8");
+        } catch {
+          localContent = "（本地文件读取失败）";
+        }
+        await showDiffView(c.remotePath, pulled.content, localContent);
+        keptLocal.push(c.remotePath);
+      } else {
+        keptLocal.push(c.remotePath);
+      }
+    }
+
+    // 3. 拉回写入本机真源（容器较新 + 容器新增 + 冲突覆盖项）
+    let pulledCount = 0;
+    const toPull: {
+      remotePath: string;
+      localPath: string;
+      remoteHash: string;
+      content?: string;
+    }[] = [...plan.pulls, ...plan.newFiles, ...overrides];
+    for (const item of toPull) {
+      const content =
+        item.content ??
+        (await this.rpc<{ content: string }>(PULL_FILE_CMD, { path: item.remotePath })).content;
+      await fs.promises.mkdir(path.dirname(item.localPath), { recursive: true });
+      await fs.promises.writeFile(item.localPath, content, "utf8");
+      pulledCount++;
+    }
+
+    // 4. MCP 配置脱敏快照（密钥未配置时跳过，绝不落盘明文）
+    let snapshotCount = 0;
+    if (plan.snapshots.length > 0) {
+      const secretKeys = findSecretKeys(source.template);
+      const secrets = secretKeys.length > 0
+        ? await this.secrets.getRequired(secretKeys)
+        : {};
+      const profileEnv = pickProfile(source.profiles, inspect)?.env ?? {};
+      const vars: Record<string, string> = {
+        REMOTE_HOME: normalizeHome(inspect.homeDir),
+        ...(inspect.envProxy ? { CONTAINER_PROXY: inspect.envProxy } : {}),
+        ...profileEnv,
+      };
+      const tag = sha256(plan.identity).slice(0, 8);
+      const snapDir = path.join(source.root, "container-snapshot", tag);
+      for (const p of plan.snapshots) {
+        const pulled = await this.rpc<{ content: string }>(PULL_FILE_CMD, { path: p });
+        const safe = sanitizeForSnapshot(pulled.content, secrets, vars);
+        // 兜底校验：替换后仍残留任何已知明文（变体/转义形态）则放弃该快照
+        const residual = Object.entries(secrets).some(
+          ([, v]) => v.length > 0 && safe.includes(v),
+        );
+        if (residual) continue;
+        await fs.promises.mkdir(snapDir, { recursive: true });
+        await fs.promises.writeFile(
+          path.join(snapDir, path.posix.basename(p)),
+          safe,
+          "utf8",
+        );
+        snapshotCount++;
+      }
+    }
+
+    // 5. 基线更新：拉回 / 新增 / 覆盖项以容器哈希为准；保留本地的基线不动
+    if (toPull.length > 0) {
+      const perIdentity: Record<string, string> = { ...baselines[plan.identity] };
+      for (const [p, h] of Object.entries(plan.newBaselinePatch)) perIdentity[p] = h;
+      for (const o of overrides) perIdentity[o.remotePath] = o.remoteHash;
+      const finalBaselines: Record<string, Record<string, string>> = {
+        ...baselines,
+        [plan.identity]: perIdentity,
+      };
+      await this.context.globalState.update(STATE_KEY, finalBaselines);
+    }
+
+    // 6. 结果通知（含容器删除报告）
+    const parts = [`拉回 ${pulledCount} 个文件（新增 ${plan.newFiles.length}）`];
+    if (plan.conflicts.length > 0) {
+      parts.push(`冲突 ${plan.conflicts.length}（覆盖本地 ${overrides.length}、保留本地 ${keptLocal.length}）`);
+    }
+    if (plan.remoteGone.length > 0) {
+      parts.push(`容器已删除 ${plan.remoteGone.length} 个基线文件（本地未动）：${plan.remoteGone.join("、")}`);
+    }
+    parts.push(`脱敏快照 ${snapshotCount} 个 → 真源 container-snapshot/`);
+    vscode.window.showInformationMessage(
+      `AgentHub：${parts.join("，")}（容器 ${inspect.homeDir} → 本机真源）`,
+    );
+    this.setStatus("$(cloud-download) AgentHub", `AgentHub 反向同步 @ ${inspect.homeDir}`);
+    setTimeout(() => this.setStatus("$(cloud-upload) AgentHub", "AgentHub Sync 双向同步"), 4000);
+
+    return {
+      pulled: pulledCount,
+      newFiles: plan.newFiles.length,
+      conflicts: plan.conflicts.length,
+      overrides: overrides.length,
+      keptLocal: keptLocal.length,
+      remoteGone: plan.remoteGone.length,
+      snapshots: snapshotCount,
       homeDir: inspect.homeDir,
     };
   }

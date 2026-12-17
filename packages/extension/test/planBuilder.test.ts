@@ -1,7 +1,7 @@
 import { readFile } from "fs/promises";
 import { join } from "path";
 import { describe, expect, it } from "vitest";
-import { buildSyncPlan, sourceFileForRemotePath } from "../src/ui/planBuilder";
+import { buildPullPlan, buildSyncPlan, sourceFileForRemotePath } from "../src/ui/planBuilder";
 import { readSource } from "../src/ui/sourceProvider";
 import { sha256 } from "core";
 
@@ -209,4 +209,79 @@ describe("sourceFileForRemotePath（反向回写映射）", () => {
       sourceFileForRemotePath("/home/dev/.codex/skills/a/SKILL.md", "\\home\\dev\\", root),
     ).toBe(join(root, "skills", "a", "SKILL.md"));
   });
+});
+
+describe("buildPullPlan（容器 → 本机真源）", () => {
+const SKILL = "/home/dev/.claude/skills/low-friction-tech-collab/SKILL.md";
+
+async function pullPlan(args: {
+  remote: Record<string, string>;
+  baselines?: Record<string, Record<string, string>>;
+  source?: Awaited<ReturnType<typeof readSource>>;
+}) {
+  return buildPullPlan({
+    inspect: { ...inspect, fileHashes: args.remote },
+    source: args.source ?? (await readSource(FIXTURE)),
+    baselines: args.baselines ?? {},
+  });
+}
+
+it("容器改了 skills、本地真源仍等于基线 → 拉回覆盖本地", async () => {
+  const first = await plan();
+  const remote = { ...first.newBaselines[first.identity] };
+  remote[SKILL] = sha256("容器内编辑后的内容");
+  const p = await pullPlan({ remote, baselines: first.newBaselines });
+  expect(p.pulls.map((x) => x.remotePath)).toContain(SKILL);
+  expect(p.conflicts).toHaveLength(0);
+  expect(p.newBaselinePatch[SKILL]).toBe(sha256("容器内编辑后的内容"));
+});
+
+it("容器与本地真源都改过 → 冲突三选一，不盲目覆盖", async () => {
+  const first = await plan();
+  const remote = { ...first.newBaselines[first.identity] };
+  remote[SKILL] = sha256("容器新内容");
+  const source = await readSource(FIXTURE);
+  source.skills[0] = { ...source.skills[0], content: "本地新内容" };
+  const p = await pullPlan({ remote, baselines: first.newBaselines, source });
+  expect(p.conflicts.map((c) => c.remotePath)).toContain(SKILL);
+  expect(p.pulls).toHaveLength(0);
+});
+
+it("容器新增 skills 文件（本地真源无对应）→ 拉回新增", async () => {
+  const first = await plan();
+  const remote = { ...first.newBaselines[first.identity] };
+  remote["/home/dev/.codex/skills/brand-new/SKILL.md"] = sha256("容器新建技能");
+  const p = await pullPlan({ remote, baselines: first.newBaselines });
+  expect(p.newFiles.map((x) => x.remotePath)).toContain(
+    "/home/dev/.codex/skills/brand-new/SKILL.md",
+  );
+  expect(p.pulls).toHaveLength(0);
+  expect(p.conflicts).toHaveLength(0);
+});
+
+it("容器删除基线文件 → 只报告，绝不自动删本地真源", async () => {
+  const first = await plan();
+  const remote = { ...first.newBaselines[first.identity] };
+  delete remote["/home/dev/.codex/skills/low-friction-tech-collab/SKILL.md"];
+  const p = await pullPlan({ remote, baselines: first.newBaselines });
+  expect(p.remoteGone).toContain("/home/dev/.codex/skills/low-friction-tech-collab/SKILL.md");
+});
+
+it("容器与本地一致 → 无拉取；MCP 配置列入脱敏快照而非覆盖模板", async () => {
+  const first = await plan();
+  const p = await pullPlan({
+    remote: first.newBaselines[first.identity],
+    baselines: first.newBaselines,
+  });
+  expect(p.pulls).toHaveLength(0);
+  expect(p.newFiles).toHaveLength(0);
+  expect(p.conflicts).toHaveLength(0);
+  expect(p.snapshots).toEqual(
+    expect.arrayContaining([
+      "/home/dev/.gemini/antigravity/mcp_config.json",
+      "/home/dev/.claude/mcp.json",
+      "/home/dev/.codex/config.toml",
+    ]),
+  );
+});
 });
