@@ -26,6 +26,10 @@
   "contributes": {
     "commands": [
       {
+        "command": "agenthub.openConfigPanel",
+        "title": "AgentHub: Open Config Panel"
+      },
+      {
         "command": "agenthub.syncCurrentContainer",
         "title": "AgentHub: Sync Current Container"
       },

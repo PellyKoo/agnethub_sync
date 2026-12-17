@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { buildGeminiPrompt } from "./geminiPrompt";
+import { openConfigPanel } from "./panel/configPanel";
 import { SecretManager, promptAndStoreSecret } from "./secretManager";
 import { readSource } from "./sourceProvider";
 import { DiffContentProvider, SyncController } from "./syncController";
@@ -7,9 +8,9 @@ import { DiffContentProvider, SyncController } from "./syncController";
 /** UI 端角色：运行在本机扩展宿主（状态栏、命令、漂移检测调度） */
 export function activateUiRole(context: vscode.ExtensionContext): void {
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
-  status.command = "agenthub.syncCurrentContainer";
+  status.command = "agenthub.openConfigPanel";
   status.text = "$(cloud-upload) AgentHub";
-  status.tooltip = "AgentHub Sync：一键同步当前容器（Skills + MCP 配置）";
+  status.tooltip = "AgentHub Sync：点击打开配置中心（真源 / 密钥 / 容器预检 / 一键同步）";
   status.show();
 
   const secrets = new SecretManager(context.secrets);
@@ -20,6 +21,9 @@ export function activateUiRole(context: vscode.ExtensionContext): void {
     vscode.workspace.registerTextDocumentContentProvider(
       "agenthub-diff",
       new DiffContentProvider(),
+    ),
+    vscode.commands.registerCommand("agenthub.openConfigPanel", () =>
+      openConfigPanel(secrets, controller),
     ),
     vscode.commands.registerCommand("agenthub.syncCurrentContainer", () =>
       controller.syncCurrentContainer(),

@@ -153,6 +153,21 @@ export class SyncController {
     }
   }
 
+  /** 面板用：环境预检（$HOME / 平台 / 代理 / 缺失命令 / 受管文件数）；失败返回错误信息 */
+  async inspectRemote(): Promise<{
+    inspect?: InspectInfo & { missingBins?: string[]; fileHashes?: Record<string, string> };
+    error?: string;
+  }> {
+    try {
+      const inspect = await this.rpc<
+        InspectInfo & { missingBins?: string[]; fileHashes?: Record<string, string> }
+      >(INSPECT_CMD, { targetPaths: INSPECT_TARGET_PATHS });
+      return { inspect };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   private setStatus(text: string, tooltip: string): void {
     this.status.text = text;
     this.status.tooltip = tooltip;

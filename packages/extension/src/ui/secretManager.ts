@@ -17,6 +17,21 @@ export class SecretManager {
     }
     return out;
   }
+
+  /** 面板用：只查「是否已设置」，不返回明文值 */
+  async has(key: string): Promise<boolean> {
+    return (await this.storage.get(key)) !== undefined;
+  }
+
+  /** 面板用：写入密钥（值仅在内存中转，不落盘） */
+  async store(key: string, value: string): Promise<void> {
+    await this.storage.store(key, value);
+  }
+
+  /** 面板用：删除密钥 */
+  async delete(key: string): Promise<void> {
+    await this.storage.delete(key);
+  }
 }
 
 /** 交互式录入密钥：SecretStorage 持久化，绝不写入真源目录 */
