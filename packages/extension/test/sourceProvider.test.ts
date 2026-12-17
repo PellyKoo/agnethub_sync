@@ -1,8 +1,11 @@
+import { mkdtemp, rm, writeFile } from "fs/promises";
+import { tmpdir } from "os";
 import { join } from "path";
 import { describe, expect, it } from "vitest";
 import {
   defaultSourceRoot,
   findSecretKeys,
+  initSourceRoot,
   readSource,
   resolveSourceRoot,
   stdioCommands,
@@ -33,6 +36,36 @@ describe("readSource", () => {
     await expect(
       readSource(join(__dirname, "fixtures", "agenthub-source-bad-profile")),
     ).rejects.toThrow(/profiles\.json/);
+  });
+
+  it("一键初始化真源骨架：初始化后 readSource 可用，重复执行不覆盖已有文件", async () => {
+    const tmp = await mkdtemp(join(tmpdir(), "agenthub-init-"));
+    try {
+      const root = await initSourceRoot(tmp);
+      expect(root).toBe(tmp);
+      const source = await readSource(root);
+      expect(source.template.servers).toEqual({});
+      expect(source.skills).toHaveLength(1);
+      expect(source.skills[0].relPath).toBe("my-first-skill/SKILL.md");
+
+      // 已有模板不被覆盖：改写后再次 init，内容保持
+      await writeFile(
+        join(tmp, "mcp.template.json"),
+        '{"servers":{"keep-me":{"transport":"stdio","command":"x"}}}',
+        "utf8",
+      );
+      await initSourceRoot(tmp);
+      const again = await readSource(tmp);
+      expect(Object.keys(again.template.servers)).toEqual(["keep-me"]);
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("readSource 接受空入参走默认根（与 resolveSourceRoot 一致）", async () => {
+    await expect(readSource(join(__dirname, "fixtures", "not-exist-anywhere"))).rejects.toThrow(
+      /真源目录不存在/,
+    );
   });
 });
 

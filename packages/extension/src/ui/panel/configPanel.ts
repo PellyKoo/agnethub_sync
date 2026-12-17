@@ -5,6 +5,7 @@ import { buildPanelState, type PanelState } from "./panelState";
 import {
   defaultSourceRoot,
   findSecretKeys,
+  initSourceRoot,
   readSource,
   resolveSourceRoot,
 } from "../sourceProvider";
@@ -93,6 +94,15 @@ export function openConfigPanel(
       case "clearSecret": {
         const key = String(msg.key ?? "");
         if (key) await secrets.delete(key);
+        break;
+      }
+      case "initSource": {
+        const root = await initSourceRoot(
+          vscode.workspace.getConfiguration("agenthub").get<string>("sourceRoot") ?? "",
+        );
+        vscode.window.showInformationMessage(
+          `AgentHub：真源骨架已初始化 ${root}（示例技能 skills/my-first-skill + 空 mcp.template.json，均不覆盖已有文件）`,
+        );
         break;
       }
       case "syncNow": {
@@ -240,8 +250,8 @@ ${renderRemoteSection(state)}
     while (el && el !== document && !el.getAttribute("data-action")) { el = el.parentElement; }
     if (!el || !el.getAttribute) { return; }
     var action = el.getAttribute("data-action");
-    if (action === "refresh" || action === "sync" || action === "drift" || action === "pull") {
-      var typeMap = { refresh: "refresh", sync: "syncNow", drift: "checkDrift", pull: "pullToSource" };
+    if (action === "refresh" || action === "sync" || action === "drift" || action === "pull" || action === "initSource") {
+      var typeMap = { refresh: "refresh", sync: "syncNow", drift: "checkDrift", pull: "pullToSource", initSource: "initSource" };
       send({ type: typeMap[action] });
       return;
     }
@@ -277,8 +287,14 @@ ${renderRemoteSection(state)}
 function renderSourceSection(state: PanelState): string {
   if (!state.source.ok) {
     return `<h2>真源概览</h2>
-<div class="card"><p class="err">真源读取失败：${escapeHtml(state.source.error)}</p>
-<p class="muted">可修改上方「真源目录」指向本机 Git / 网盘镜像目录，或按 README 在默认目录创建 skills 与 mcp.template.json。</p></div>`;
+<div class="card">
+  <p class="err">真源读取失败：${escapeHtml(state.source.error)}</p>
+  <p class="muted">真源是本机唯一权威目录（默认 <b>~/AgentHub</b>）：skills/ 放技能文档，mcp.template.json 声明 MCP 服务器（无服务器写 {"servers": {}} 即可）。skills 可以为空，模板文件必须存在。</p>
+  <div class="row">
+    <button data-action="initSource">一键初始化默认真源（不覆盖已有文件）</button>
+    <button class="secondary" data-action="openRoot">打开目录</button>
+  </div>
+</div>`;
   }
   const s = state.source;
   const skills = s.skills
