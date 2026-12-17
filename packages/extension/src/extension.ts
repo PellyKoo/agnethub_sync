@@ -11,10 +11,22 @@ import { activateUiRole } from "./ui/activate";
  * 跨端通信仍走 IDE 内置的 vscode.commands.executeCommand 加密远程通道。
  */
 export function activate(context: vscode.ExtensionContext): void {
-  if (isWorkspaceHost(context)) {
-    activateRemoteRole(context);
-  } else {
-    activateUiRole(context);
+  const workspaceHost = isWorkspaceHost(context);
+  // 输出到扩展宿主日志：Extensions 面板 → AgentHub Sync → 侧栏「运行日志」可查
+  console.log(
+    `[AgentHub] 激活于 ${workspaceHost ? "Workspace 宿主（容器执行端）" : "UI 宿主（本机调度端）"}：${context.extensionUri.fsPath}`,
+  );
+  try {
+    if (workspaceHost) {
+      activateRemoteRole(context);
+    } else {
+      activateUiRole(context);
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    // 激活失败绝不静默：用户能直接看到原因而不是「图标消失」
+    void vscode.window.showErrorMessage(`AgentHub 激活失败：${message}`);
+    console.error(`[AgentHub] 激活失败：${message}`);
   }
 }
 
